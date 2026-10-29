@@ -1,0 +1,20 @@
+{
+  "version": "0",
+  "id": "11111111-aaaa-4bbb-8ccc-000000000003",
+  "detail-type": "ArpioRecoveryStart",
+  "source": "io.arpio",
+  "account": "654321654321",
+  "time": "2026-03-14T11:30:00Z",
+  "region": "us-east-2",
+  "resources": [],
+  "detail": {
+    "application-restore-phase": {
+      "gRM8TmEKCtEY7Ud8J8ride": "standby"
+    },
+    "arpio-schema-version": "0",
+    "event-id": "4307F5SsmLifecycle_1231_us-east-1_1231_us-east-2_mQ2kd8xab11pZr4jT",
+    "primary-region": "us-east-1",
+    "recovery-account": "654321654321",
+    "recovery-region": "us-east-2"
+  }
+}

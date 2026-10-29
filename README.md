@@ -39,7 +39,7 @@ These scripts are intended for public usage by existing Arpio.io customers. Refe
 
 \* Can run in AWS CloudShell without modification
 
-† Runs as an AWS Lambda function rather than from a workstation
+† Deployed as an AWS Lambda function via SAM, rather than run from a workstation
 
 ---
 
@@ -488,22 +488,47 @@ domain controllers:
 
 Unlike the other scripts here, this one is deployed as a Lambda function in your recovery
 environment and is triggered by EventBridge rules on the `arpio-lifecycle-events-<ARPIO_ACCOUNT_ID>`
-bus — it is not run from a workstation. Two equivalent implementations are provided: Python
-(`arpio_resolver_rule_failover.py`, runtime `python3.12`) and PowerShell
-(`ArpioResolverRuleFailover.ps1`, running on the
-[PowerShell custom runtime](https://github.com/awslabs/aws-lambda-powershell-runtime) for
-`provided.al2023`). Deploy one or the other, not both against the same rule.
+bus — it is not run from a workstation. Two equivalent implementations are provided; deploy one or
+the other, not both against the same rule.
 
-Both read the same configuration from the environment:
+| Implementation | Runtime | SAM template |
+|---|---|---|
+| `python/arpio_resolver_rule_failover.py` | `python3.12` | `template-python.yaml` |
+| `powershell/ArpioResolverRuleFailover.ps1` | `provided.al2023` + [PowerShell custom runtime](https://github.com/awslabs/aws-lambda-powershell-runtime) | `template-powershell.yaml` |
 
-- `RESOLVER_RULE_ID` (required): the Resolver rule to manage
-- `PRODUCTION_DC_IPS` (required): comma-separated production domain controller addresses
-- `DNS_PORT`: forwarding port (default `53`)
-- `ARPIO_APPLICATION_ID`: act only on one Arpio application's phase
-- `DRY_RUN`: `true` to log the intended change without applying it
+### Setup
 
-See [resolver-rule-failover/README.md](resolver-rule-failover/README.md) for the EventBridge event
-patterns, the IAM policy, deployment commands for both runtimes, and the known limitations.
+Each SAM template deploys the function, its IAM role, the two EventBridge rules, and a log group.
+Run these from the recovery account and region:
+
+```bash
+cd ./arpio-scripts/resolver-rule-failover
+
+# Check the logic locally first - no AWS credentials or deployed function needed
+./tests/test-handler.py
+pwsh -File ./tests/Test-Handler.ps1
+
+# Deploy (use template-powershell.yaml for the PowerShell version)
+sam build --template template-python.yaml
+sam deploy --guided --template template-python.yaml --stack-name arpio-resolver-rule-failover
+```
+
+### Parameters
+
+- `ArpioAccountId` (required): used to address the `arpio-lifecycle-events-<id>` bus
+- `ResolverRuleId` (required): the Resolver rule to manage
+- `ProductionDcIps` (required): comma-separated production domain controller addresses
+- `PwshRuntimeLayerArn` (PowerShell only): ARN of the PowerShell custom runtime layer
+- `DnsPort`: forwarding port (default `53`)
+- `ArpioApplicationId`: act only on one Arpio application's phase
+- `DryRun`: defaults to `true`, so a first deployment logs its intended change without applying it
+
+The `tests/` harnesses replay the sample Arpio events in `events/` against the real handler with
+the Route 53 Resolver API stubbed out, so you can see what the function would do before deploying
+anything.
+
+See [resolver-rule-failover/README.md](resolver-rule-failover/README.md) for how the function
+decides what to do, the EventBridge event patterns, verification steps, and the known limitations.
 
 ---
 

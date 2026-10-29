@@ -1,4 +1,0 @@
-# The AWS Lambda python3.12 runtime already provides boto3, so the deployment package for
-# arpio_resolver_rule_failover.py is just the one .py file.  This file is here for local
-# development and linting only.
-boto3>=1.26.30

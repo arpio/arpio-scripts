@@ -1,0 +1,188 @@
+# Copyright 2026 Arpio, Inc.
+#
+# Deploys the Python implementation of the Arpio resolver rule failover function, together with
+# the two EventBridge rules that drive it and the IAM role it runs as.
+#
+# Deploy this into your RECOVERY environment (the recovery account, in the recovery region) --
+# that is where Arpio creates the arpio-lifecycle-events-<ARPIO_ACCOUNT_ID> bus and where the
+# Route 53 Resolver rule lives.
+#
+#   sam build --template template-python.yaml
+#   sam deploy --guided --template template-python.yaml
+#
+# See README.md in this directory for what the function does and how to verify it.
+
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Repoints a Route 53 Resolver forwarding rule in response to Arpio lifecycle events, so that DNS
+  queries originating in the recovery environment reach the right Active Directory domain
+  controllers. Python implementation.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: Arpio
+        Parameters:
+          - ArpioAccountId
+          - ArpioApplicationId
+      - Label:
+          default: DNS
+        Parameters:
+          - ResolverRuleId
+          - ProductionDcIps
+          - DnsPort
+      - Label:
+          default: Function
+        Parameters:
+          - FunctionName
+          - DryRun
+          - LogRetentionInDays
+
+Parameters:
+  ArpioAccountId:
+    Type: String
+    Description: >
+      Your Arpio account ID. Used to address the lifecycle event bus Arpio created in this
+      account, which is named arpio-lifecycle-events-<ArpioAccountId>.
+    AllowedPattern: '[A-Za-z0-9]+'
+    ConstraintDescription: must be an Arpio account ID, e.g. gRM8TmEKCtEY7Ud8J8ride
+
+  ArpioApplicationId:
+    Type: String
+    Description: >
+      Optional. The Arpio application whose restore phase drives the resolver rule. Leave empty
+      unless this recovery environment hosts applications that fail over independently, in which
+      case events covering applications in differing phases are ignored until you set this.
+    Default: ''
+
+  ResolverRuleId:
+    Type: String
+    Description: >
+      The Route 53 Resolver FORWARD rule to manage. It must already exist in this account, along
+      with its outbound endpoint and its association to the recovery VPC.
+    AllowedPattern: 'rslvr-rr-[0-9a-f]+'
+    ConstraintDescription: must be a Resolver rule ID, e.g. rslvr-rr-0123456789abcdef0
+
+  ProductionDcIps:
+    Type: CommaDelimitedList
+    Description: >
+      Production domain controller IP addresses, e.g. "10.0.1.10,10.0.1.11". Keep this list in a
+      stable order: the function treats position N as always referring to the same domain
+      controller, so reordering it reshuffles the rule's targets.
+
+  DnsPort:
+    Type: Number
+    Description: Port to forward DNS queries to.
+    Default: 53
+    MinValue: 1
+    MaxValue: 65535
+
+  FunctionName:
+    Type: String
+    Description: Name of the Lambda function.
+    Default: arpio-resolver-rule-failover
+
+  DryRun:
+    Type: String
+    Description: >
+      Start at "true". The function then logs the change it would make without calling
+      UpdateResolverRule, so you can confirm the behaviour against a real test recovery before
+      it touches DNS.
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+
+  LogRetentionInDays:
+    Type: Number
+    Description: How long to keep the function's CloudWatch logs.
+    Default: 30
+
+Resources:
+  ArpioResolverRuleFailoverPythonFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Ref FunctionName
+      Description: Repoints a Route 53 Resolver rule in response to Arpio lifecycle events
+      CodeUri: python/
+      Handler: arpio_resolver_rule_failover.lambda_handler
+      Runtime: python3.12
+      Architectures: [arm64]
+      # The function makes two API calls and returns; it is not in anyone's critical path.
+      Timeout: 30
+      MemorySize: 256
+      Environment:
+        Variables:
+          RESOLVER_RULE_ID: !Ref ResolverRuleId
+          PRODUCTION_DC_IPS: !Join [',', !Ref ProductionDcIps]
+          DNS_PORT: !Ref DnsPort
+          ARPIO_APPLICATION_ID: !Ref ArpioApplicationId
+          DRY_RUN: !Ref DryRun
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Sid: ReadAndRepointTheResolverRule
+              Effect: Allow
+              Action:
+                - route53resolver:GetResolverRule
+                - route53resolver:UpdateResolverRule
+              Resource: !Sub 'arn:${AWS::Partition}:route53resolver:${AWS::Region}:${AWS::AccountId}:resolver-rule/${ResolverRuleId}'
+      Events:
+        # A failover or a conclude-back-to-standby is starting. Production domain controller
+        # addresses are static configuration, so the rule can be repointed here, before any
+        # recovered server boots. The function ignores the failover_test phase on this rule,
+        # because the recovered DC's address is not knowable yet.
+        RecoveryStart:
+          Type: EventBridgeRule
+          Properties:
+            RuleName: !Sub '${FunctionName}-recovery-start'
+            EventBusName: !Sub 'arpio-lifecycle-events-${ArpioAccountId}'
+            Pattern:
+              source: [io.arpio]
+              detail-type: [ArpioRecoveryStart]
+
+        # A resource has landed in the recovery environment during a test. The narrow filter
+        # matters: without it the function is invoked for every resource Arpio touches. The
+        # function then checks the event's dns-entry-map to see whether this is in fact one of
+        # the configured domain controllers.
+        DomainControllerRecovered:
+          Type: EventBridgeRule
+          Properties:
+            RuleName: !Sub '${FunctionName}-domain-controller-recovered'
+            EventBusName: !Sub 'arpio-lifecycle-events-${ArpioAccountId}'
+            Pattern:
+              source: [io.arpio]
+              detail-type: [ArpioResourceUpsert]
+              detail:
+                restore-phase: [failover_test]
+                recovery-resource-state: [done]
+                resource-type: ['AWS::EC2::Instance']
+
+  # Declared explicitly so the logs get a retention policy; Lambda would otherwise create this
+  # log group on first invoke and keep its contents forever.
+  ArpioResolverRuleFailoverLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${FunctionName}'
+      RetentionInDays: !Ref LogRetentionInDays
+
+Outputs:
+  FunctionArn:
+    Description: ARN of the resolver rule failover function
+    Value: !GetAtt ArpioResolverRuleFailoverPythonFunction.Arn
+
+  FunctionName:
+    Description: Name of the resolver rule failover function
+    Value: !Ref ArpioResolverRuleFailoverPythonFunction
+
+  LogGroupName:
+    Description: CloudWatch log group to watch during a test recovery
+    Value: !Ref ArpioResolverRuleFailoverLogGroup
+
+  EventBusName:
+    Description: Arpio lifecycle event bus the rules are attached to
+    Value: !Sub 'arpio-lifecycle-events-${ArpioAccountId}'
+
+  ManagedResolverRule:
+    Description: The Resolver rule this function repoints
+    Value: !Ref ResolverRuleId

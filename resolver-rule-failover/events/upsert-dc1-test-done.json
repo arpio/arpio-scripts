@@ -1,0 +1,35 @@
+{
+  "version": "0",
+  "id": "22222222-aaaa-4bbb-8ccc-000000000001",
+  "detail-type": "ArpioResourceUpsert",
+  "source": "io.arpio",
+  "account": "654321654321",
+  "time": "2026-03-14T09:14:02Z",
+  "region": "us-east-2",
+  "resources": [
+    "arn:aws:ec2:us-east-1:123456123456:instance/i-0b6084f517f2024fa"
+  ],
+  "detail": {
+    "arpio-schema-version": "0",
+    "dns-entry-map": {
+      "10.0.1.10": "10.90.1.10",
+      "dc1.corp.example.com": "dc1.corp.example.com"
+    },
+    "event-id": "4307F5SsmLifecycle_1231_us-east-1_1231_us-east-2_WTW6jd7yz55lYc1hK",
+    "primary-account": "123456123456",
+    "primary-region": "us-east-1",
+    "primary-resource-arn": "arn:aws:ec2:us-east-1:123456123456:instance/i-0b6084f517f2024fa",
+    "primary-resource-id": "i-0b6084f517f2024fa",
+    "primary-resource-name": "DC1",
+    "recovery-account": "654321654321",
+    "recovery-region": "us-east-2",
+    "recovery-resource-arn": "arn:aws:ec2:us-east-2:654321654321:instance/i-0235a61b5b158a0b3",
+    "recovery-resource-id": "i-0235a61b5b158a0b3",
+    "recovery-resource-name": "DC1",
+    "recovery-resource-state": "done",
+    "resource-type": [
+      "AWS::EC2::Instance"
+    ],
+    "restore-phase": "failover_test"
+  }
+}
