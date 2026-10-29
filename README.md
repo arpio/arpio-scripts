@@ -1,6 +1,6 @@
 # Arpio Automation Scripts
 
-A collection of Python scripts for automating common tasks with [Arpio](https://arpio.io), an AWS disaster recovery service.
+A collection of Python and PowerShell scripts for automating common tasks with [Arpio](https://arpio.io), an AWS disaster recovery service.
 
 These scripts are intended for public usage by existing Arpio.io customers. Refer to the Setup Instructions and Usage guidelines at the top of each script file. Please contact support@arpio.io with any questions.
 
@@ -13,6 +13,7 @@ These scripts are intended for public usage by existing Arpio.io customers. Refe
 - [Certificate Provisioning](#certificate-provisioning)
 - [CloudFormation Template Update](#cloudformation-template-update)
 - [Application Onboarding](#application-onboarding)
+- [Resolver Rule Failover](#resolver-rule-failover)
 
 ---
 
@@ -34,8 +35,11 @@ These scripts are intended for public usage by existing Arpio.io customers. Refe
 | `create_validation_dns_entries.py` | Create DNS validation entries for certificates | Yes |
 | `cfn-template-update.py` | Update CloudFormation access templates | No* |
 | `onboard.py` | Bulk onboard applications from CSV | No* |
+| `arpio_resolver_rule_failover.py`<br>`ArpioResolverRuleFailover.ps1` | Repoint a Route 53 Resolver rule from Arpio lifecycle events | No† |
 
 \* Can run in AWS CloudShell without modification
+
+† Runs as an AWS Lambda function rather than from a workstation
 
 ---
 
@@ -466,6 +470,40 @@ The script runs in two phases:
 
 1. **Application Creation**: Creates all applications in parallel
 2. **Template Installation**: Installs CloudFormation access templates sequentially
+
+---
+
+## Resolver Rule Failover
+
+An AWS Lambda function that repoints a Route 53 Resolver forwarding rule in response to
+[Arpio lifecycle event notifications](https://docs.arpio.io/arpio-lifecycle-event-notifications),
+so that DNS queries originating in your recovery environment reach the right Active Directory
+domain controllers:
+
+| Arpio phase | Resolver rule forwards to |
+|---|---|
+| `failover_test` | the domain controller(s) recovered **into the recovery environment** |
+| `failover` | the **production** domain controller(s) |
+| `standby` | the **production** domain controller(s) |
+
+Unlike the other scripts here, this one is deployed as a Lambda function in your recovery
+environment and is triggered by EventBridge rules on the `arpio-lifecycle-events-<ARPIO_ACCOUNT_ID>`
+bus — it is not run from a workstation. Two equivalent implementations are provided: Python
+(`arpio_resolver_rule_failover.py`, runtime `python3.12`) and PowerShell
+(`ArpioResolverRuleFailover.ps1`, running on the
+[PowerShell custom runtime](https://github.com/awslabs/aws-lambda-powershell-runtime) for
+`provided.al2023`). Deploy one or the other, not both against the same rule.
+
+Both read the same configuration from the environment:
+
+- `RESOLVER_RULE_ID` (required): the Resolver rule to manage
+- `PRODUCTION_DC_IPS` (required): comma-separated production domain controller addresses
+- `DNS_PORT`: forwarding port (default `53`)
+- `ARPIO_APPLICATION_ID`: act only on one Arpio application's phase
+- `DRY_RUN`: `true` to log the intended change without applying it
+
+See [resolver-rule-failover/README.md](resolver-rule-failover/README.md) for the EventBridge event
+patterns, the IAM policy, deployment commands for both runtimes, and the known limitations.
 
 ---
 
