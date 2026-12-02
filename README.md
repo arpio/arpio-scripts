@@ -1,6 +1,6 @@
 # Arpio Automation Scripts
 
-A collection of Python scripts for automating common tasks with [Arpio](https://arpio.io), an AWS disaster recovery service.
+A collection of Python and PowerShell scripts for automating common tasks with [Arpio](https://arpio.io), an AWS disaster recovery service.
 
 These scripts are intended for public usage by existing Arpio.io customers. Refer to the Setup Instructions and Usage guidelines at the top of each script file. Please contact support@arpio.io with any questions.
 
@@ -14,6 +14,7 @@ These scripts are intended for public usage by existing Arpio.io customers. Refe
 - [Certificate Provisioning](#certificate-provisioning)
 - [CloudFormation Template Update](#cloudformation-template-update)
 - [Application Onboarding](#application-onboarding)
+- [Resolver Rule Failover](#resolver-rule-failover)
 
 ---
 
@@ -36,8 +37,11 @@ These scripts are intended for public usage by existing Arpio.io customers. Refe
 | `create_validation_dns_entries.py` | Create DNS validation entries for certificates | Yes |
 | `cfn-template-update.py` | Update CloudFormation access templates | No* |
 | `onboard.py` | Bulk onboard applications from CSV | No* |
+| `arpio_resolver_rule_failover.py`<br>`ArpioResolverRuleFailover.ps1` | Repoint a Route 53 Resolver rule from Arpio lifecycle events | No† |
 
 \* Can run in AWS CloudShell without modification
+
+† Deployed as an AWS Lambda function via SAM, rather than run from a workstation
 
 ---
 
@@ -546,6 +550,65 @@ The script runs in two phases:
 
 1. **Application Creation**: Creates all applications in parallel
 2. **Template Installation**: Installs CloudFormation access templates sequentially
+
+---
+
+## Resolver Rule Failover
+
+An AWS Lambda function that repoints a Route 53 Resolver forwarding rule in response to
+[Arpio lifecycle event notifications](https://docs.arpio.io/arpio-lifecycle-event-notifications),
+so that DNS queries originating in your recovery environment reach the right Active Directory
+domain controllers:
+
+| Arpio phase | Resolver rule forwards to |
+|---|---|
+| `failover_test` | the domain controller(s) recovered **into the recovery environment** |
+| `failover` | the **production** domain controller(s) |
+| `standby` | the **production** domain controller(s) |
+
+Unlike the other scripts here, this one is deployed as a Lambda function in your recovery
+environment and is triggered by EventBridge rules on the `arpio-lifecycle-events-<ARPIO_ACCOUNT_ID>`
+bus — it is not run from a workstation. Two equivalent implementations are provided; deploy one or
+the other, not both against the same rule.
+
+| Implementation | Runtime | SAM template |
+|---|---|---|
+| `python/arpio_resolver_rule_failover.py` | `python3.12` | `template-python.yaml` |
+| `powershell/ArpioResolverRuleFailover.ps1` | `provided.al2023` + [PowerShell custom runtime](https://github.com/awslabs/aws-lambda-powershell-runtime) | `template-powershell.yaml` |
+
+### Setup
+
+Each SAM template deploys the function, its IAM role, the two EventBridge rules, and a log group.
+Run these from the recovery account and region:
+
+```bash
+cd ./arpio-scripts/resolver-rule-failover
+
+# Check the logic locally first - no AWS credentials or deployed function needed
+./tests/test-handler.py
+pwsh -File ./tests/Test-Handler.ps1
+
+# Deploy (use template-powershell.yaml for the PowerShell version)
+sam build --template template-python.yaml
+sam deploy --guided --template template-python.yaml --stack-name arpio-resolver-rule-failover
+```
+
+### Parameters
+
+- `ArpioAccountId` (required): used to address the `arpio-lifecycle-events-<id>` bus
+- `ResolverRuleId` (required): the Resolver rule to manage
+- `ProductionDcIps` (required): comma-separated production domain controller addresses
+- `PwshRuntimeLayerArn` (PowerShell only): ARN of the PowerShell custom runtime layer
+- `DnsPort`: forwarding port (default `53`)
+- `ArpioApplicationId`: act only on one Arpio application's phase
+- `DryRun`: defaults to `true`, so a first deployment logs its intended change without applying it
+
+The `tests/` harnesses replay the sample Arpio events in `events/` against the real handler with
+the Route 53 Resolver API stubbed out, so you can see what the function would do before deploying
+anything.
+
+See [resolver-rule-failover/README.md](resolver-rule-failover/README.md) for how the function
+decides what to do, the EventBridge event patterns, verification steps, and the known limitations.
 
 ---
 
